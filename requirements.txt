@@ -1,0 +1,5 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pydantic>=2.6
+prometheus-client>=0.20
+pyyaml>=6.0

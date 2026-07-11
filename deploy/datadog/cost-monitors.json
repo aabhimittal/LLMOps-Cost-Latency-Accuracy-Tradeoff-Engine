@@ -1,0 +1,39 @@
+{
+  "_comment": "Datadog monitor definitions for LLM cost anomaly detection. Import with the Datadog API (POST /api/v1/monitor) or terraform datadog_monitor. Assumes the Prometheus router_estimated_cost_usd_total counter is scraped into Datadog via the OpenMetrics/DatadogAgent integration and surfaced as the metric 'llmops.router.estimated_cost_usd'.",
+  "monitors": [
+    {
+      "name": "[LLMOps] LLM cost anomaly (agent)",
+      "type": "query alert",
+      "query": "avg(last_4h):anomalies(sum:llmops.router.estimated_cost_usd{*}.as_rate(), 'agile', 3, direction='above', interval=600, alert_window='last_30m', count_default_zero='true') >= 1",
+      "message": "LLM spend run-rate is anomalously high vs. the seasonal baseline. Likely causes: a routing regression pushing traffic to frontier models, a prompt-size blowup, or a retrieval-depth misconfiguration. @slack-finops @pagerduty-llmops",
+      "tags": ["team:llmops", "service:llmops-router", "kind:cost"],
+      "options": {
+        "thresholds": { "critical": 1 },
+        "notify_no_data": false,
+        "renotify_interval": 60
+      }
+    },
+    {
+      "name": "[LLMOps] Cost per successful request too high",
+      "type": "query alert",
+      "query": "avg(last_1h):(sum:llmops.router.estimated_cost_usd{*}.as_rate() / sum:llmops.router.requests{*}.as_rate()) > 0.01",
+      "message": "Average cost per request exceeded $0.01 over the last hour. Review the model mix on the Grafana 'cost run-rate by model' panel. @slack-finops",
+      "tags": ["team:llmops", "service:llmops-router", "kind:cost"],
+      "options": {
+        "thresholds": { "critical": 0.01, "warning": 0.006 },
+        "notify_no_data": false
+      }
+    },
+    {
+      "name": "[LLMOps] Frontier-model traffic share spike",
+      "type": "query alert",
+      "query": "avg(last_30m):(sum:llmops.router.requests{selected_model:frontier-pro}.as_rate() / sum:llmops.router.requests{*}.as_rate()) > 0.4",
+      "message": "More than 40% of traffic is routing to the frontier model. Expected steady-state share is <20%. Investigate complexity estimation or SLO weighting drift. @slack-llmops",
+      "tags": ["team:llmops", "service:llmops-router", "kind:cost"],
+      "options": {
+        "thresholds": { "critical": 0.4, "warning": 0.25 },
+        "notify_no_data": false
+      }
+    }
+  ]
+}

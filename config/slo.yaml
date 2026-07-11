@@ -1,0 +1,27 @@
+# Reference SLO profiles. These are illustrative presets an application can
+# attach to a request depending on the calling surface. The engine accepts SLOs
+# per-request (see src/router/schemas.py::SLO), so these are just conventions.
+
+profiles:
+  interactive_chat:
+    # User is waiting on a live response — latency dominates.
+    max_latency_ms: 1500
+    min_accuracy: 0.75
+    accuracy_weight: 1.0
+    cost_weight: 0.6
+    latency_weight: 1.2
+
+  batch_summarization:
+    # Offline job — cost dominates, latency is nearly free.
+    max_cost_usd: 0.02
+    min_accuracy: 0.80
+    accuracy_weight: 1.0
+    cost_weight: 1.5
+    latency_weight: 0.1
+
+  high_stakes_analysis:
+    # Accuracy is paramount (legal/financial); pay for quality.
+    min_accuracy: 0.90
+    accuracy_weight: 2.0
+    cost_weight: 0.4
+    latency_weight: 0.3

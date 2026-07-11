@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: llmops-router
+  namespace: llmops
+  labels:
+    app.kubernetes.io/name: llmops-router
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: llmops-router
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
