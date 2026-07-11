@@ -1,0 +1,58 @@
+# Model catalog for the routing engine.
+#
+# In Kubernetes this file is mounted from a ConfigMap so the fleet can be
+# reconfigured (new model, price change, capacity drain) without a redeploy.
+#
+# Fields
+#   input_cost_per_1k / output_cost_per_1k : USD per 1000 tokens
+#   base_latency_ms                        : fixed per-request overhead (p50)
+#   ms_per_output_token                    : marginal decode latency
+#   quality_score                          : benchmark accuracy in [0, 1]
+#                                            (sourced from MLflow, see benchmarks/)
+#   min_tier / max_tier                    : complexity band the model serves well
+#
+# Prices below are representative example figures, not live provider pricing.
+models:
+  - name: nano-8b
+    provider: self-hosted
+    input_cost_per_1k: 0.00010
+    output_cost_per_1k: 0.00020
+    base_latency_ms: 40
+    ms_per_output_token: 0.6
+    context_window: 8192
+    quality_score: 0.61
+    min_tier: trivial
+    max_tier: simple
+
+  - name: small-34b
+    provider: self-hosted
+    input_cost_per_1k: 0.00040
+    output_cost_per_1k: 0.00080
+    base_latency_ms: 90
+    ms_per_output_token: 1.1
+    context_window: 16384
+    quality_score: 0.74
+    min_tier: trivial
+    max_tier: moderate
+
+  - name: mid-70b
+    provider: self-hosted
+    input_cost_per_1k: 0.00120
+    output_cost_per_1k: 0.00240
+    base_latency_ms: 160
+    ms_per_output_token: 2.0
+    context_window: 32768
+    quality_score: 0.85
+    min_tier: simple
+    max_tier: complex
+
+  - name: frontier-pro
+    provider: managed
+    input_cost_per_1k: 0.00500
+    output_cost_per_1k: 0.01500
+    base_latency_ms: 260
+    ms_per_output_token: 3.4
+    context_window: 200000
+    quality_score: 0.94
+    min_tier: moderate
+    max_tier: complex

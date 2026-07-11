@@ -1,0 +1,43 @@
+# Requires the Prometheus Operator (kube-prometheus-stack) CRDs.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: llmops-router
+  namespace: llmops
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: llmops-router
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+# PrometheusRule mirrors deploy/prometheus/alerts.yml for operator-managed setups.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llmops-router-slo
+  namespace: llmops
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: llmops-router-slo
+      rules:
+        - alert: RouterSLOBreaches
+          expr: increase(router_slo_breaches_total[5m]) > 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Router could not satisfy SLOs"
+        - alert: HighHallucinationRisk
+          expr: router_hallucination_risk > 0.30
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Elevated hallucination risk for {{ $labels.selected_model }}"

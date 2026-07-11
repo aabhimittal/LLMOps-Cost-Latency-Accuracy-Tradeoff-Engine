@@ -1,0 +1,40 @@
+# Local end-to-end stack: the router + Prometheus + Grafana.
+# Bring up with:  docker compose -f docker/docker-compose.yaml up --build
+services:
+  router:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: llmops-tradeoff-engine:latest
+    ports:
+      - "8080:8080"
+    environment:
+      ROUTER_CATALOG_PATH: /app/config/models.yaml
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    ports:
+      - "9090:9090"
+    volumes:
+      - ../deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    depends_on:
+      - router
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+    volumes:
+      - ../deploy/grafana/dashboard.json:/var/lib/grafana/dashboards/router.json:ro
+      - ../deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus

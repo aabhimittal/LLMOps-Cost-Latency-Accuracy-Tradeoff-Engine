@@ -1,0 +1,54 @@
+groups:
+  - name: llmops-router-slo
+    rules:
+      # SLA breaches should be near-zero; alert if any occur in a 5m window.
+      - alert: RouterSLOBreaches
+        expr: increase(router_slo_breaches_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Router could not satisfy SLOs"
+          description: >
+            {{ $value }} routing decision(s) in the last 5m had no SLO-compliant
+            model for complexity tier {{ $labels.complexity_tier }}.
+
+      # Elevated hallucination risk on the chosen model (proxy: 1 - accuracy).
+      - alert: HighHallucinationRisk
+        expr: router_hallucination_risk > 0.30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated hallucination risk for {{ $labels.selected_model }}"
+          description: >
+            Projected hallucination risk is {{ $value | humanize }} (>0.30) for
+            model {{ $labels.selected_model }}.
+
+      # p95 projected request latency regressed past 3s.
+      - alert: RouterLatencyP95High
+        expr: >
+          histogram_quantile(
+            0.95,
+            sum(rate(router_estimated_request_latency_ms_bucket[5m])) by (le)
+          ) > 3000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 projected request latency > 3s"
+          description: "p95 latency is {{ $value | humanize }}ms."
+
+      # Cost run-rate anomaly (also monitored in Datadog for cross-check).
+      - alert: RouterCostSpike
+        expr: >
+          sum(rate(router_estimated_cost_usd_total[10m]))
+            > 3 * sum(rate(router_estimated_cost_usd_total[3h] offset 10m))
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Router cost run-rate spike"
+          description: >
+            10m cost run-rate is >3x the trailing 3h baseline. Check for a
+            routing regression sending traffic to expensive models.
