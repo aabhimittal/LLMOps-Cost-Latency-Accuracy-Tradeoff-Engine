@@ -68,6 +68,37 @@ If no model is feasible, the engine returns the highest-utility "least-bad"
 option with `slo_met = false` and increments `router_slo_breaches_total`, rather
 than failing the request. Operators see the breach; the caller still gets served.
 
+## Operational components (optional, injected into `RoutingEngine`)
+
+These close the loop between routing decisions and observed reality. Each is
+independently optional; without them the engine is a pure stateless function.
+
+### CircuitBreaker (`health.py`)
+Classic closed → open → half-open circuit per model, driven by outcome reports
+(`POST /feedback`). Open circuits are excluded from the fleet before selection.
+Failure counting uses a sliding window; cooldown expiry admits a single probe.
+If *every* circuit is open the router serves degraded from the full fleet —
+availability first, with the condition flagged in the rationale and metrics.
+
+### BudgetGovernor (`budget.py`)
+A thread-safe rolling-window spend ledger against a USD cap. Utilization maps to
+pressure levels (normal/elevated/critical/exhausted) which scale the effective
+`cost_weight` (×1/×1.5/×2.5/×4). Deliberately **soft**: hard constraints the
+caller set are never loosened and no request is rejected — the model mix
+degrades gracefully and the squeeze is visible in `router_budget_utilization`
+and on every decision's `budget_pressure` field.
+
+### LatencyCalibrator (`calibration.py`)
+Per-model EWMA of `observed/predicted` latency (clamped to [0.25, 4.0]) applied
+as a multiplier on the static profile. A congested backend running 2× slow is
+priced as 2× slow within a handful of observations, and drifts back to 1.0 as
+it recovers.
+
+### Context-window guard (in `engine.py`)
+`input_tokens + max_output_tokens` must fit a model's `context_window` or the
+model is excluded before evaluation. If nothing fits, the largest-window model
+is returned flagged infeasible — a decision the caller can act on, not an error.
+
 ## Data contracts
 
 | Type | Purpose |

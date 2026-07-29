@@ -128,4 +128,19 @@ class RoutingDecision(BaseModel):
     estimated_accuracy: float
     slo_met: bool
     rationale: str
+    # Present when a BudgetGovernor is attached: normal|elevated|critical|exhausted.
+    budget_pressure: str | None = None
     candidates: list[CandidateEvaluation] = Field(default_factory=list)
+
+
+class FeedbackRequest(BaseModel):
+    """Observed outcome of a request served by a previously routed model.
+
+    Feeds the circuit breaker (success/failure) and, when both latency figures
+    are provided, the latency calibrator.
+    """
+
+    model: str
+    success: bool
+    observed_latency_ms: float | None = Field(default=None, ge=0)
+    predicted_latency_ms: float | None = Field(default=None, gt=0)
