@@ -35,14 +35,31 @@ _TOKENS_PER_WORD = 1.3
 
 
 class RoutingEngine:
-    def __init__(self, catalog: ModelCatalog):
+    def __init__(
+        self,
+        catalog: ModelCatalog,
+        health=None,
+        budget=None,
+        calibration=None,
+    ):
+        """``health``, ``budget`` and ``calibration`` are optional operational
+        components (:class:`~router.health.CircuitBreaker`,
+        :class:`~router.budget.BudgetGovernor`,
+        :class:`~router.calibration.LatencyCalibrator`). Absent, the engine
+        behaves as a pure stateless decision function.
+        """
         self.catalog = catalog
+        self.health = health
+        self.budget = budget
+        self.calibration = calibration
 
     def route(self, request: RoutingRequest) -> RoutingDecision:
+        # Budget pressure biases the objective toward cheaper models but never
+        # loosens caller-set hard constraints.
+        slo = self.budget.adjust(request.slo) if self.budget else request.slo
+
         signal = estimate_complexity(request.prompt)
-        depth = select_retrieval_depth(
-            signal.tier, request.slo, request.require_retrieval
-        )
+        depth = select_retrieval_depth(signal.tier, slo, request.require_retrieval)
 
         prompt_tokens = self._estimate_prompt_tokens(request.prompt)
         input_tokens = prompt_tokens + retrieval_input_tokens(depth)
@@ -50,13 +67,53 @@ class RoutingEngine:
         retr_latency = retrieval_latency_ms(depth)
 
         fleet = self.catalog.enabled()
-        eligible = self.catalog.eligible_for_tier(signal.tier) or fleet
+        if not fleet:
+            raise RuntimeError(
+                "model catalog has no enabled models; cannot route"
+            )
+
+        notes: list[str] = []
+
+        # Health filter: skip models with a tripped circuit. If *every* circuit
+        # is open, serve degraded from the full fleet rather than failing —
+        # availability first, and the breach is visible in metrics.
+        if self.health is not None:
+            healthy = [m for m in fleet if self.health.allow(m.name)]
+            if healthy:
+                if len(healthy) < len(fleet):
+                    notes.append(
+                        f"{len(fleet) - len(healthy)} model(s) excluded by "
+                        "circuit breaker"
+                    )
+                fleet = healthy
+            else:
+                notes.append(
+                    "all circuits open; serving degraded from full fleet"
+                )
+
+        # Context-window guard: a model whose window cannot physically fit the
+        # request must not be selected, however attractive its projections.
+        total_tokens = input_tokens + output_tokens
+        fits = [m for m in fleet if total_tokens <= m.context_window]
+        if not fits:
+            # Nothing fits: keep the largest-window model so the caller gets a
+            # decision (flagged infeasible) instead of an error.
+            fits = [max(fleet, key=lambda m: m.context_window)]
+            notes.append(
+                f"request of ~{total_tokens} tokens exceeds every context "
+                "window; selected largest-window model"
+            )
+        fleet = fits
+
+        eligible = [
+            m for m in self.catalog.eligible_for_tier(signal.tier) if m in fleet
+        ] or fleet
 
         def evaluate(models):
             return [
                 self._evaluate(
                     model,
-                    request.slo,
+                    slo,
                     signal.score,
                     input_tokens,
                     output_tokens,
@@ -74,7 +131,12 @@ class RoutingEngine:
         if not any(c.feasible for c in candidates) and len(eligible) < len(fleet):
             candidates = evaluate(fleet)
 
-        chosen, slo_met, rationale = self._select(candidates, request.slo)
+        chosen, slo_met, rationale = self._select(candidates, slo)
+        if notes:
+            rationale += " [" + "; ".join(notes) + "]"
+
+        if self.budget is not None:
+            self.budget.record(chosen.estimated_cost_usd)
 
         return RoutingDecision(
             selected_model=chosen.model,
@@ -86,6 +148,9 @@ class RoutingEngine:
             estimated_accuracy=round(chosen.estimated_accuracy, 4),
             slo_met=slo_met,
             rationale=rationale,
+            budget_pressure=(
+                self.budget.pressure().value if self.budget else None
+            ),
             candidates=sorted(candidates, key=lambda c: c.utility, reverse=True),
         )
 
@@ -107,7 +172,17 @@ class RoutingEngine:
         retrieval_latency_ms: float,
     ) -> CandidateEvaluation:
         cost = model.estimated_cost(input_tokens, output_tokens)
-        latency = model.estimated_latency_ms(output_tokens) + retrieval_latency_ms
+        # The calibration factor corrects the static profile toward observed
+        # reality (a congested backend running 2x slow is priced as 2x slow).
+        factor = (
+            self.calibration.factor(model.name)
+            if self.calibration is not None
+            else 1.0
+        )
+        latency = (
+            model.estimated_latency_ms(output_tokens) * factor
+            + retrieval_latency_ms
+        )
         accuracy = self._projected_accuracy(model, complexity_score)
 
         feasible = True

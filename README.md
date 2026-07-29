@@ -24,6 +24,10 @@ min accuracy), then emits an auditable rationale for the choice.
 | Hard latency SLAs breached under load | Filters out models that can't meet the latency budget |
 | Cost creep nobody can explain to finance | Every decision carries a cost/latency/accuracy rationale + Prometheus/Datadog metrics |
 | RAG always at max depth | Scales retrieval depth to complexity, backs off under tight latency |
+| Monthly bill discovered on the invoice | **Budget governor**: rolling-window spend cap that biases routing cheaper *before* the budget blows |
+| Dead backend keeps receiving traffic | **Circuit breaker**: trips a failing model out of rotation, probes it back after cooldown |
+| Static latency profiles drift from reality | **Online calibration**: `/feedback` EWMA-corrects each model's latency profile from observed outcomes |
+| Requests silently truncated | **Context-window guard**: models whose window can't fit the request are excluded up front |
 
 ### Measured results (`benchmarks/mlflow_benchmark.py`, reproducible)
 
@@ -133,10 +137,37 @@ make benchmark
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/route` | Return a routing decision for a request |
+| `POST` | `/feedback` | Report an observed outcome — feeds the circuit breaker and latency calibrator |
 | `GET` | `/models` | List the active model catalog |
+| `GET` | `/ops` | Circuit states, calibration factors, budget status |
 | `GET` | `/metrics` | Prometheus exposition |
 | `GET` | `/healthz` | Liveness probe |
 | `GET` | `/readyz` | Readiness probe |
+
+### Operational feedback loop
+
+```bash
+# The serving layer reports each outcome after executing the routed request:
+curl -s localhost:8080/feedback -H 'content-type: application/json' -d '{
+  "model": "small-34b", "success": true,
+  "predicted_latency_ms": 743, "observed_latency_ms": 1210
+}'
+# → {"model":"small-34b","circuit_state":"closed","latency_factor":1.19}
+```
+
+- **Circuit breaker** — 5 failures within 60s trips a model OPEN (excluded from
+  routing); after a 30s cooldown it goes HALF_OPEN and one success closes it.
+  If every circuit is open the router serves degraded rather than failing.
+- **Latency calibration** — the EWMA of `observed/predicted` (clamped to
+  [0.25, 4]) multiplies the model's static latency estimate, so a congested
+  backend is priced out of latency-constrained routes within a few observations.
+- **Budget governor** — set `ROUTER_BUDGET_USD_PER_WINDOW` (and optionally
+  `ROUTER_BUDGET_WINDOW_SECONDS`, default 3600) to cap rolling spend. Pressure
+  levels `normal → elevated (>50%) → critical (>80%) → exhausted (≥100%)` scale
+  the effective cost weight ×1 / ×1.5 / ×2.5 / ×4, shifting traffic cheaper
+  *before* the cap is hit. Hard SLO constraints (latency, accuracy floors) are
+  never loosened, and the pressure level is returned on every decision and
+  exported to Prometheus.
 
 ## Configuration
 

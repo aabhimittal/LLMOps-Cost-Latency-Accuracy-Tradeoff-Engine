@@ -49,6 +49,24 @@ HALLUCINATION_RISK = Gauge(
 )
 
 
+BUDGET_UTILIZATION = Gauge(
+    "router_budget_utilization",
+    "Fraction of the rolling-window budget consumed (may exceed 1.0).",
+)
+
+CIRCUIT_OPEN = Gauge(
+    "router_circuit_open",
+    "1 when the model's circuit breaker is open (excluded from routing).",
+    labelnames=("model",),
+)
+
+FEEDBACK_EVENTS = Counter(
+    "router_feedback_total",
+    "Outcome feedback events received.",
+    labelnames=("model", "outcome"),
+)
+
+
 def observe_decision(decision, decision_seconds: float) -> None:
     """Record a completed routing decision across all metrics."""
     ROUTING_REQUESTS.labels(
